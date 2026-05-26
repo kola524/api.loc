@@ -2,8 +2,8 @@
     RewriteEngine On
     RewriteBase /
 
-    # Передача заголовка Authorization в PHP (Вариант 2)
-    SetEnvIfNoCase ^Authorization$ "(.+)" HTTP_AUTHORIZATION=$1
+   RewriteCond %{HTTP:Authorization} ^(.*)
+RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
 
     # Редирект на index.php
     RewriteCond %{REQUEST_FILENAME} !-f

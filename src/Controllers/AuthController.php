@@ -8,11 +8,11 @@ use PDO;
 
 class AuthController
 {
-    private $pdo;
+    private $db;
 
-    public function __construct(PDO $pdo)
+    public function __construct(PDO $db)
     {
-        $this->pdo = $pdo;
+        $this->db = $db;
     }
 
     /**
@@ -32,39 +32,33 @@ class AuthController
      */
     public function register(Request $request, Response $response): Response
     {
-        $data = (array)($request->getParsedBody() ?? []);
+        $data = (array) ($request->getParsedBody() ?? []);
 
-        // Согласно дампу и ТЗ, нам нужны: name, phone, email, password
-        $name     = trim($data['name'] ?? ''); 
-        $phone    = trim($data['phone'] ?? '');
-        $email    = trim($data['email'] ?? '');
+        $name = trim($data['name'] ?? '');
+        $phone = trim($data['phone'] ?? '');
+        $email = trim($data['email'] ?? '');
         $password = $data['password'] ?? '';
 
-        // 1. Валидация заполнения (добавлено поле name)
         if (!$name || !$phone || !$email || !$password) {
             return $this->jsonResponse($response, [
                 'error' => 'The request body is not valid',
                 'details' => 'Name, phone, email and password are required'
-            ], 422); // Код 422 по openapi.yaml
+            ], 422);
         }
 
-        // 2. Валидация формата email
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             return $this->jsonResponse($response, ['error' => 'Invalid email format'], 422);
         }
 
-        // 3. Проверка уникальности
-        $stmt = $this->pdo->prepare("SELECT id FROM users WHERE phone = ? OR email = ?");
+        $stmt = $this->db->prepare("SELECT id FROM users WHERE phone = ? OR email = ?");
         $stmt->execute([$phone, $email]);
         if ($stmt->fetch()) {
             return $this->jsonResponse($response, ['error' => 'User with this phone or email already exists'], 409);
         }
 
-        // 4. Хеширование пароля
         $hash = password_hash($password, PASSWORD_DEFAULT);
 
-        // 5. Вставка в БД (ИСПРАВЛЕНО: добавлено поле name)
-        $stmt = $this->pdo->prepare("INSERT INTO users (name, phone, email, password, role) VALUES (?, ?, ?, ?, 'user')");
+        $stmt = $this->db->prepare("INSERT INTO users (name, phone, email, password, role) VALUES (?, ?, ?, ?, 'user')");
         try {
             $stmt->execute([$name, $phone, $email, $hash]);
         } catch (\PDOException $e) {
@@ -79,10 +73,9 @@ class AuthController
      */
     public function login(Request $request, Response $response): Response
     {
-        $data = (array)($request->getParsedBody() ?? []);
+        $data = (array) ($request->getParsedBody() ?? []);
 
-        // По openapi.yaml логин может быть email-ом
-        $login    = trim($data['email'] ?? $data['login'] ?? '');
+        $login = trim($data['email'] ?? $data['login'] ?? '');
         $password = $data['password'] ?? '';
 
         if (!$login || !$password) {
@@ -90,7 +83,7 @@ class AuthController
         }
 
         // 1. Поиск пользователя
-        $stmt = $this->pdo->prepare("SELECT * FROM users WHERE phone = ? OR email = ?");
+        $stmt = $this->db->prepare("SELECT * FROM users WHERE phone = ? OR email = ?");
         $stmt->execute([$login, $login]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -104,19 +97,96 @@ class AuthController
         $expires = date('Y-m-d H:i:s', strtotime('+30 days'));
 
         // 4. Сохранение в tokens
-        $stmt = $this->pdo->prepare("INSERT INTO tokens (user_id, token, expires_at) VALUES (?, ?, ?)");
+        $stmt = $this->db->prepare("INSERT INTO tokens (user_id, token, expires_at) VALUES (?, ?, ?)");
         $stmt->execute([$user['id'], $token, $expires]);
 
-        // 5. Ответ согласно структуре AuthResponse из openapi.yaml
+        // 5. Ответ: Теперь включает объект 'user' для фронтенда!
         return $this->jsonResponse($response, [
             'token' => $token,
-            'user'  => [
-                'id'    => (int)$user['id'],
-                'name'  => $user['name'], // ИСПРАВЛЕНО: name вместо full_name
+            'user' => [
+                'id' => (int) $user['id'],
+                'name' => $user['name'],
                 'phone' => $user['phone'],
                 'email' => $user['email'],
-                'role'  => $user['role']
+                'role' => $user['role'] // Передаем роль (user/moderator)
             ]
         ]);
+    }
+
+    /**
+     * Получение данных о текущем пользователе (через Middleware)
+     */
+    public function me(Request $request, Response $response): Response
+    {
+        // Middleware уже нашел пользователя и положил его в атрибуты запроса
+        $user = $request->getAttribute('user');
+
+        if (!$user) {
+            return $this->jsonResponse($response, ['error' => 'Unauthorized: User not found'], 401);
+        }
+
+        return $this->jsonResponse($response, [
+            'id' => (int) $user['id'],
+            'name' => $user['name'],
+            'email' => $user['email'],
+            'phone' => $user['phone'],
+            'role' => $user['role']
+        ]);
+    }
+
+    public function updateProfile(Request $request, Response $response): Response
+    {
+        // 1. Получаем текущего пользователя из Middleware (как и в методе me)
+        $user = $request->getAttribute('user');
+
+        if (!$user) {
+            return $this->jsonResponse($response, ['error' => 'Unauthorized: Пользователь не найден'], 401);
+        }
+
+        $userId = (int) $user['id'];
+
+        // 2. Получаем данные из тела запроса
+        $data = (array) ($request->getParsedBody() ?? []);
+        if (empty($data) && !empty($_POST))
+            $data = $_POST;
+
+        // Берем новые значения
+        $name = trim($data['name'] ?? '');
+        $email = trim($data['email'] ?? '');
+        $phone = trim($data['phone'] ?? '');
+
+        // 3. Валидация (Критично для WorldSkills!)
+        if (empty($name) || empty($email) || empty($phone)) {
+            return $this->jsonResponse($response, ['error' => 'Имя, Email и Телефон обязательны'], 422);
+        }
+
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->jsonResponse($response, ['error' => 'Некорректный формат E-mail'], 422);
+        }
+
+        try {
+            // 4. Обновляем данные в базе
+            // Важно: в SQL используем phone, который мы восстановили в базе
+            $stmt = $this->db->prepare("UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?");
+            $stmt->execute([$name, $email, $phone, $userId]);
+
+            return $this->jsonResponse($response, [
+                'message' => 'Профиль успешно обновлен',
+                'user' => [
+                    'id' => $userId,
+                    'name' => $name,
+                    'email' => $email,
+                    'phone' => $phone
+                ]
+            ]);
+
+        } catch (\PDOException $e) {
+            // Если E-mail уже занят другим пользователем
+            if ($e->getCode() == 23000) {
+                return $this->jsonResponse($response, ['error' => 'Этот E-mail уже используется'], 409);
+            }
+
+            return $this->jsonResponse($response, ['error' => 'Ошибка сервера при обновлении'], 500);
+        }
     }
 }

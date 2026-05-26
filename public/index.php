@@ -5,13 +5,14 @@ use Slim\Factory\AppFactory;
 use App\Middleware\AuthMiddleware;
 use App\Controllers\AuthController;
 use App\Controllers\AdvertController;
+use App\Controllers\CategoryController;
 
 // 1. Автозагрузка
 require __DIR__ . '/../vendor/autoload.php';
 
 $app = AppFactory::create();
 
-// 2. Настройка BasePath (важно для работы в папке /public)
+// 2. Настройка BasePath (важно для работы в папке /public на OSPanel)
 $scriptName = $_SERVER['SCRIPT_NAME'];
 $basePath = str_replace('/index.php', '', $scriptName);
 $app->setBasePath($basePath);
@@ -19,6 +20,22 @@ $app->setBasePath($basePath);
 // 3. Middleware для парсинга JSON и роутинга
 $app->addBodyParsingMiddleware();
 $app->addRoutingMiddleware();
+
+
+// Публичный роут OPTIONS (ОБЯЗАТЕЛЬНО ВНЕ ГРУППЫ для Preflight запросов браузера)
+$app->options('/{routes:.+}', function ($request, $response) {
+    return $response;
+});
+
+// 6. CORS Middleware (Глобальный заголовок)
+$app->add(function (Request $request, $handler) {
+    $response = $handler->handle($request);
+    return $response
+        ->withHeader('Access-Control-Allow-Origin', '*')
+        ->withHeader('Access-Control-Allow-Headers', 'X-Requested-With, Content-Type, Accept, Origin, Authorization')
+        ->withHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
+});
+
 
 // 4. Подключение к БД
 try {
@@ -36,48 +53,54 @@ try {
     die(json_encode(['error' => 'Ошибка БД: ' . $e->getMessage()]));
 }
 
-// 5. Инициализация контроллеров (Внедряем PDO вручную)
+// 5. Инициализация контроллеров
 $authController = new AuthController($pdo);
 $advertController = new AdvertController($pdo);
-$categoryController = new \App\Controllers\CategoryController($pdo); 
+$categoryController = new CategoryController($pdo);
 
-// 6. CORS Middleware
-$app->add(function (Request $request, $handler) {
-    $response = $handler->handle($request);
-    return $response
-        ->withHeader('Access-Control-Allow-Origin', '*')
-        ->withHeader('Access-Control-Allow-Headers', 'X-Requested-With, Content-Type, Accept, Origin, Authorization')
-        ->withHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-});
 
 // --- МАРШРУТЫ ---
-
-// Публичные
+// Публичные маршруты
 $app->post('/auth/register', [$authController, 'register']);
 $app->post('/auth/login', [$authController, 'login']);
 $app->get('/adverts', [$advertController, 'list']);
-$app->get('/adverts/{id}', [$advertController, 'get']);
-$app->get('/categories', [$categoryController, 'index']); // Убрал /api если basePath его уже включает
+$app->get('/adverts/{id}', [$advertController, 'get'])->add(new AuthMiddleware($pdo));
 
-// Защищенные маршруты
-$app->group('', function ($group) use ($advertController) { // ОБЯЗАТЕЛЬНО use ($advertController)
+$app->get('/categories', [$categoryController, 'index']);
+
+// 2. ЗАЩИЩЕННЫЕ МАРШРУТЫ (Группа с авторизацией)
+$app->group('', function ($group) use ($advertController, $authController) {
+    // Профиль и личные данные
+    $group->get('/user', [$authController, 'me']);
+    $group->patch('/user', [$authController, 'updateProfile']);
+    $group->post('/auth/logout', [$authController, 'logout']); 
+
+    // Личный кабинет и модерация
+    $group->get('/moderation/list', [$advertController, 'getModerationList']);
+    $group->get('/user/adverts', [$advertController, 'myAdverts']);
+
+    // Операции с объявлениями (создание, изменение, удаление)
     $group->post('/adverts', [$advertController, 'create']);
-    $group->patch('/adverts/{id}', [$advertController, 'update']);
-    $group->delete('/adverts/{id}', [$advertController, 'delete']);
-    
-    // Роут для смены статуса теперь тоже здесь
-    $group->patch('/adverts/{id}/status', [$advertController, 'updateStatus']);
-    
-})->add(new AuthMiddleware($pdo));
+    $group->patch('/adverts/{id:[0-9]+}', [$advertController, 'update']);
+    $group->put('/adverts/{id:[0-9]+}', [$advertController, 'update']);
+    $group->delete('/adverts/{id:[0-9]+}', [$advertController, 'delete']);
 
-// Тест
+    // Статусы и услуги
+    $group->post('/adverts/{id:[0-9]+}/update-status', [$advertController, 'updateStatus']);
+    $group->post('/adverts/{id:[0-9]+}/services', [$advertController, 'activateService']);
+
+})->add(new AuthMiddleware($pdo));
+// Тестовый роут
 $app->get('/ping', function (Request $request, Response $response) {
     $response->getBody()->write(json_encode(['message' => 'pong']));
     return $response->withHeader('Content-Type', 'application/json');
 });
 
+
 // 7. Обработка ошибок
 $app->addErrorMiddleware(true, true, true);
 
-// 8. Запуск
+
+
+// 8. Запуск приложения
 $app->run();

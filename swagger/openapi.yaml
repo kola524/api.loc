@@ -1,9 +1,10 @@
 openapi: 3.0.3
 info:
-  title: Adverts API
+  title: Adverts API (Geek Bazar)
   version: 1.0.0
+  description: API for managing geek advertisements with VIP/TOP services (Module C)
 servers:
-  - url: http://localhost:8080/api
+  - url: http://api.loc/api
 paths:
   /auth/register:
     post:
@@ -30,12 +31,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidationErrorResponse'
-        '401':
-          description: Invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
+
   /auth/login:
     post:
       summary: Log in user
@@ -55,35 +51,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
-        '422':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ValidationErrorResponse'
         '401':
           description: Invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnauthorizedErrorResponse'
-  /auth/logout:
-    post:
-      summary: Log out user
-      operationId: logout
-      security:
-        - bearerAuth: []
-      tags:
-        - Auth
-      responses:
-        '204':
-          description: Logged out successfully
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
+
   /user:
     get:
       summary: Get current user profile
@@ -99,12 +73,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
     patch:
       summary: Update current user profile
       operationId: updateUser
@@ -125,18 +93,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
-        '422':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ValidationErrorResponse'
+
   /user/adverts:
     get:
       summary: Get list of user's adverts
@@ -151,13 +108,7 @@ paths:
           schema:
             type: string
             default: published
-            enum: 
-              - draft
-              - moderation
-              - declined
-              - published
-              - archived
-          description: Status
+            enum: [draft, moderation, declined, published, archived]
       responses:
         '200':
           description: List of user's adverts
@@ -167,12 +118,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Advert'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
+
   /categories:
     get:
       summary: Get list of categories
@@ -188,6 +134,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Category'
+
   /adverts:
     get:
       summary: Get list of adverts
@@ -199,58 +146,42 @@ paths:
           name: category_id
           schema:
             type: integer
-          description: Filter ads by category ID
         - in: query
           name: price_from
           schema:
             type: integer
-          description: Filter ads by price
         - in: query
           name: price_to
           schema:
             type: integer
-          description: Filter ads by price
         - in: query
           name: query
           schema:
             type: string
-          description: Search query to filter by title or description
         - in: query
           name: sort_by
           schema:
             type: string
-            enum: 
-              - date
-              - price
-          description: Field to sort the results by
+            enum: [date, price]
         - in: query
           name: sort
           schema:
             type: string
-            enum: 
-              - asc
-              - desc
-          description: Sort direction (ascending or descending)
+            enum: [asc, desc]
         - in: query
           name: page
           schema:
             type: integer
             default: 1
-            minimum: 1
-          description: Page number for pagination
         - in: query
           name: per_page
           schema:
             type: integer
             default: 10
-            enum: 
-              - 10
-              - 20
-              - 30
-          description: Number of items per page
+            enum: [10, 20, 30]
       responses:
         '200':
-          description: List of adverts, only published
+          description: List of adverts, sorted by TOP/VIP/Regular
           content:
             application/json:
               schema:
@@ -267,7 +198,7 @@ paths:
       requestBody:
         required: true
         content:
-          application/json:
+          multipart/form-data:
             schema:
               $ref: '#/components/schemas/AdvertCreateRequest'
       responses:
@@ -277,46 +208,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Advert'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
-        '422':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ValidationErrorResponse'
+
   /adverts/{id}:
     get:
-      summary: Get advert
+      summary: Get advert details
       operationId: getAdvert
       tags:
         - Adverts
-      security:
-        - bearerAuth: []
       parameters:
         - in: path
           name: id
           required: true
           schema:
             type: integer
-          description: Advert ID
       responses:
         '200':
-          description: Advert
+          description: Advert details
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Advert'
         '404':
-          description: The requested advert doesn't exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NotFoundErrorResponse'
+          description: Advert not found
     patch:
       summary: Update advert
       operationId: updateAdvert
@@ -332,68 +245,28 @@ paths:
               $ref: '#/components/schemas/AdvertUpdateRequest'
       responses:
         '200':
-          description: Updated advert (automatically moved to moderation status if edited by a non-moderator user)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Advert'
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
-        '403':
-          description: Only advert's author or moderator can execute this request. Simple user caen edit only in draft status.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ForbiddenErrorResponse'
-        '404':
-          description: The requested advert doesn't exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NotFoundErrorResponse'
-        '422':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ValidationErrorResponse'
+          description: Updated advert
     delete:
-      summary: Delete advert (only draft or archived)
+      summary: Delete advert
       operationId: deleteAdvert
       tags:
         - Adverts
       security:
         - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
       responses:
         '204':
-          description: Deleted advert successfully
-        '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
-        '403':
-          description: Only advert's author can execute this request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ForbiddenErrorResponse'
-        '404':
-          description: The requested advert doesn't exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NotFoundErrorResponse'
+          description: Deleted successfully
+
   /adverts/{id}/update-status:
     post:
-      summary: Update advert status
+      summary: Update advert status (moderation flow)
       operationId: updateAdvertStatus
-      description: Moderator can move to declined or published from moderation, archived from published. Author can move to moderation from draft, archived from published.
       tags:
         - Adverts
       security:
@@ -406,35 +279,65 @@ paths:
               $ref: '#/components/schemas/AdvertUpdateStatusRequest'
       responses:
         '200':
-          description: Updated advert
+          description: Status updated
+
+  /adverts/{id}/services:
+    get:
+      summary: Get active advantage services for an advert
+      operationId: getAdvertServices
+      tags:
+        - Advantage Services
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of active services
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Advert'
-        '401':
-          description: Unauthorized
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdvantageService'
+    post:
+      summary: Activate or renew an advantage service (TOP/VIP)
+      operationId: activateService
+      tags:
+        - Advantage Services
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  enum: [top, vip]
+      responses:
+        '200':
+          description: Service activated successfully
+
+  /moderation/list:
+    get:
+      summary: List adverts awaiting moderation
+      operationId: getModerationList
+      tags:
+        - Moderation
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of adverts for moderation
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UnauthorizedErrorResponse'
-        '403':
-          description: Only advert's author or moderator can execute this request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ForbiddenErrorResponse'
-        '404':
-          description: The requested advert doesn't exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NotFoundErrorResponse'
-        '422':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ValidationErrorResponse'
+                type: array
+                items:
+                  $ref: '#/components/schemas/Advert'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -444,226 +347,104 @@ components:
   schemas:
     RegisterRequest:
       type: object
-      required:
-        - phone
-        - email
-        - password
+      required: [phone, email, password]
       properties:
         phone:
           type: string
           pattern: '^\+\d{10,15}$'
-          example: "+77001234567"
         email:
           type: string
           format: email
-          example: "user@example.com"
         password:
           type: string
-          format: password
           minLength: 8
-          maxLength: 50
-          example: "StrongP@ssw0rd"
     LoginRequest:
       type: object
-      required:
-        - login
-        - password
+      required: [login, password]
       properties:
         login:
           type: string
-          description: Email or phone number
-          example: "user@example.com"
         password:
           type: string
-          format: password
-          example: "StrongP@ssw0rd"
     AuthResponse:
       type: object
       properties:
         access_token:
           type: string
-          example: "eyJhbGciOiJIUzI1NiIsInR..."
-    ValidationErrorResponse:
-      type: object
-      properties:
-        error:
-          type: string
-          example: "The request body is not valid"
-    UnauthorizedErrorResponse:
-      type: object
-      properties:
-        error:
-          type: string
-          example: "Invalid credentials"
-    ForbiddenErrorResponse:
-      type: object
-      properties:
-        error:
-          type: string
-          example: "You do not have permission to perform this request"
-    NotFoundErrorResponse:
-      type: object
-      properties:
-        error:
-          type: string
-          example: "The requested resource was not found"
-    UserUpdateRequest:
-      type: object
-      properties:
-        name:
-          type: string
-          maxLength: 100
-        phone:
-          type: string
-          pattern: '^\+\d{10,15}$'
-          example: "+77001234567"
-        email:
-          type: string
-          format: email
-      additionalProperties: false
     User:
       type: object
       properties:
-        id:
-          type: integer
-        name:
-          type: string
-          maxLength: 100
-          nullable: true
-        phone:
-          type: string
-        email:
-          type: string
-          format: email
-          nullable: true
-        role:
-          type: string
-          enum:
-            - user
-            - moderator
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
+        id: { type: integer }
+        name: { type: string, nullable: true }
+        phone: { type: string }
+        email: { type: string, format: email, nullable: true }
+        role: { type: string, enum: [user, moderator] }
+    UserUpdateRequest:
+      type: object
+      properties:
+        name: { type: string }
+        phone: { type: string, pattern: '^\+\d{10,15}$' }
+        email: { type: string, format: email }
     Advert:
       type: object
       properties:
-        id:
-          type: integer
-          example: 1
-        status:
-          type: string
-          enum:
-            - draft
-            - moderation
-            - declined
-            - published
-            - archived
-          default: draft
-          example: published
-        title:
-          type: string
-          maxLength: 200
-          example: "Original LEGO Set – Complete, Great Condition!"
-        text:
-          type: string
-          maxLength: 1000
-          example:  "Selling an original LEGO set in great condition! All pieces are complete, includes manual. Perfect for collectors or as a gift. Box not included. Suitable for kids 7+."
-        price:
-          type: integer
-          example: 1000
-        views:
-          type: integer
-          example: 100
-        category_id:
-          $ref: '#/components/schemas/Category'
+        id: { type: integer }
+        status: { type: string, enum: [draft, moderation, declined, published, archived] }
+        title: { type: string }
+        text: { type: string }
+        price: { type: integer }
+        views: { type: integer }
+        category_id: { $ref: '#/components/schemas/Category' }
         user_id:
           type: object
           properties:
-            id:
-              type: integer
-              example: 1
-            name:
-              type: string
-              example: "Whoami"
-            phone:
-              type: string
-              example: ""
+            id: { type: integer }
+            name: { type: string }
+            phone: { type: string }
         photos:
           type: array
-          items:
-            type: string
-            format: uri
-        created_at:
-          type: string
-          example: "20.07.2025"
+          items: { type: string }
+        created_at: { type: string }
+        top_expires: { type: string, nullable: true }
+        vip_expires: { type: string, nullable: true }
     Category:
       type: object
       properties:
-        id:
-          type: integer
-          example: 1
-        name:
-          type: string
-          maxLength: 100
-          example: "LEGO"
+        id: { type: integer }
+        name: { type: string }
     AdvertCreateRequest:
       type: object
+      required: [title, text, price, category_id, photos]
       properties:
-        title:
-          type: string
-          maxLength: 200
-          example: "Original LEGO Set – Complete, Great Condition!"
-        text:
-          type: string
-          maxLength: 1000
-          example:  "Selling an original LEGO set in great condition! All pieces are complete, includes manual. Perfect for collectors or as a gift. Box not included. Suitable for kids 7+."
-        price:
-          type: integer
-          example: 1000
-        category_id:
-          type: integer
-          example: 1
-          description: Existing category id
-        photos[]:
+        title: { type: string }
+        text: { type: string }
+        price: { type: integer }
+        category_id: { type: integer }
+        photos:
           type: array
-          description: Array of photos
-          minItems: 1
-      required:
-        - title
-        - text
-        - price
-        - category_id
-        - photos
+          items: { type: string, format: binary }
     AdvertUpdateRequest:
       type: object
       properties:
-        title:
-          type: string
-          maxLength: 200
-          example: "Original LEGO Set – Complete, Great Condition!"
-        text:
-          type: string
-          maxLength: 1000
-          example:  "Selling an original LEGO set in great condition! All pieces are complete, includes manual. Perfect for collectors or as a gift. Box not included. Suitable for kids 7+."
-        price:
-          type: integer
-          example: 1000
-        category_id:
-          type: integer
-          example: 1
-          description: Existing category id
+        title: { type: string }
+        text: { type: string }
+        price: { type: integer }
+        category_id: { type: integer }
     AdvertUpdateStatusRequest:
       type: object
+      required: [status]
       properties:
-        status:
-          type: string
-          enum:
-            - draft
-            - moderation
-            - declined
-            - published
-            - archived
-          example: published
+        status: { type: string, enum: [draft, moderation, declined, published, archived] }
+    AdvantageService:
+      type: object
+      properties:
+        type: { type: string, enum: [top, vip] }
+        expires_at: { type: string }
+    ValidationErrorResponse:
+      type: object
+      properties:
+        error: { type: string }
+    UnauthorizedErrorResponse:
+      type: object
+      properties:
+        error: { type: string }

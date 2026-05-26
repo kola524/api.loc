@@ -20,68 +20,63 @@ class AuthMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        // Приводим путь к единому виду (убираем лишние слэши)
-$path = '/' . trim($request->getUri()->getPath(), '/');
+        $path = '/' . trim($request->getUri()->getPath(), '/');
+        $method = $request->getMethod();
 
-$publicPaths = [
-    '/auth/login',
-    '/auth/register',
-    '/categories',
-    '/adverts'
-];
-
-// Проверяем, начинается ли путь с одного из публичных адресов
-foreach ($publicPaths as $publicPath) {
-    if (strpos($path, $publicPath) === 0) {
-        return $handler->handle($request);
-    }
-}
-
-        if (in_array($path, $publicPaths) || preg_match('#^/adverts/\d+$#', $path)) {
-            return $handler->handle($request);
+        // 1. ПУБЛИЧНЫЕ ПУТИ
+        // Регистрация, логин и категории доступны всем по ТЗ
+        $publicPaths = ['/auth/login', '/auth/register', '/categories'];
+        foreach ($publicPaths as $publicPath) {
+            if (strpos($path, $publicPath) === 0) {
+                return $handler->handle($request);
+            }
         }
 
-        // Получаем заголовок Authorization (надёжно для OpenServer)
+        // 2. ИЩЕМ ТОКЕН
         $auth = $this->getAuthHeader($request);
+        $user = null;
+        $tokenText = null;
 
-        if (!preg_match('/Bearer\s+(\S+)/', $auth, $matches)) {
-            return $this->jsonError('Bearer token required', 401);
+        if (preg_match('/Bearer\s+(\S+)/', $auth, $matches)) {
+            $tokenText = $matches[1];
+            $stmt = $this->pdo->prepare("
+                SELECT u.* FROM users u 
+                JOIN tokens t ON u.id = t.user_id 
+                WHERE t.token = ? AND t.expires_at > NOW()
+            ");
+            $stmt->execute([$tokenText]);
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
         }
 
-        $token = $matches[1];
-
-        if (strlen($token) < 32) {
-            return $this->jsonError('Token must be at least 32 characters', 401);
+        // 3. КЛАДЕМ ДАННЫЕ В АТРИБУТЫ
+        if ($user) {
+            $request = $request->withAttribute('user', $user);
+            // Пробрасываем токен, чтобы AuthController мог его удалить при logout
+            $request = $request->withAttribute('token', $tokenText);
         }
 
-        // Проверяем токен в базе
-        $stmt = $this->pdo->prepare("
-            SELECT u.* 
-            FROM users u 
-            JOIN tokens t ON u.id = t.user_id 
-            WHERE t.token = ? AND t.expires_at > NOW()
-        ");
-        $stmt->execute([$token]);
-        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        // 4. СТРОГАЯ ПРОВЕРКА ПО OPENAPI (С ИСПРАВЛЕНИЕМ ДЛЯ ПРОСМОТРА)
+        
+        // Разрешаем всем (и гостям, и авторизованным) смотреть и список, и конкретное объявление
+        if ($method === 'GET' && strpos($path, '/adverts') === 0) {
+             return $handler->handle($request);
+        }
 
+        // Профиль (/user) и любые изменения (POST/PATCH/DELETE) — требуют токен
         if (!$user) {
-            return $this->jsonError('Invalid or expired token', 401);
+            // Текст ошибки строго по спецификации для UnauthorizedErrorResponse
+            return $this->jsonError('Unauthorized', 401);
         }
-
-        // Добавляем пользователя в запрос
-        $request = $request->withAttribute('user', $user);
 
         return $handler->handle($request);
     }
 
-    /**
-     * Надёжный поиск заголовка Authorization
-     */
     private function getAuthHeader(ServerRequestInterface $request): string
     {
         $header = $request->getHeaderLine('Authorization');
         if ($header) return $header;
 
+        // Фикс для Apache, который иногда режет заголовки
         if (function_exists('apache_request_headers')) {
             $headers = apache_request_headers();
             if (isset($headers['Authorization'])) return $headers['Authorization'];
@@ -94,13 +89,10 @@ foreach ($publicPaths as $publicPath) {
         return '';
     }
 
-    /**
-     * Короткий JSON-ответ с ошибкой
-     */
     private function jsonError(string $message, int $status): ResponseInterface
     {
         $response = new SlimResponse();
-        $response->getBody()->write(json_encode(['error' => $message]));
+        $response->getBody()->write(json_encode(['error' => $message], JSON_UNESCAPED_UNICODE));
         return $response->withHeader('Content-Type', 'application/json')->withStatus($status);
     }
 }
