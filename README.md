@@ -22,7 +22,7 @@
 ## 🚀 Технологический стек
 
 *   **Backend:** PHP 8.1+, Slim 4 Framework
-*   **База данных:** MySQL _(указать нужную)_
-*   **ORM / Query Builder:** PDO _(оставить нужное)_
+*   **База данных:** MySQL
+*   **ORM / Query Builder:** PDO
 *   **Инфраструктура:** Docker, Docker Compose
 *   **Маршрутизация и Middleware:** Встроенные инструменты Slim
