@@ -443,37 +443,101 @@ public function get(Request $req, Response $res, $args): Response
     public function activateService(Request $req, Response $res, $args): Response
     {
         $id = (int) $args['id'];
-        $user = $req->getAttribute('user');
+        $user = $req->getAttribute('user'); // Текущий авторизованный юзер
         $body = (array) ($req->getParsedBody() ?? []);
         $type = strtolower(trim($body['type'] ?? ''));
 
-        $adv = $this->getAdvertWithJoins($id);
-        if (!$adv)
-            return $this->json($res, ['error' => 'Объявление не найдено'], 404);
+        // 1. Фиксируем цены на услуги продвижения маркетплейса
+        $prices = [
+            'top' => 1500, // Цена за 3 дня TOP-статуса
+            'vip' => 3000  // Цена за 7 дней VIP-статуса
+        ];
 
-        // Извлекаем ID владельца, учитывая твой getAdvertWithJoins[cite: 1]
+        if (!array_key_exists($type, $prices)) {
+            return $this->json($res, ['error' => 'Неверный тип услуги продвижения'], 400);
+        }
+
+        $amount = $prices[$type];
+
+        $adv = $this->getAdvertWithJoins($id);
+        if (!$adv) {
+            return $this->json($res, ['error' => 'Объявление не найдено'], 404);
+        }
+
+        // Извлекаем ID владельца, учитывая твой getAdvertWithJoins
         $ownerId = is_array($adv['user_id']) ? $adv['user_id']['id'] : $adv['user_id'];
 
         if ((int) $ownerId !== (int) $user['id']) {
             return $this->json($res, ['error' => 'Это не ваше объявление'], 403);
         }
 
-        // Проверка на существующую услугу[cite: 1]
+        // Проверка на существующую активную услугу
         $check = $this->db->prepare("SELECT id FROM advantage_services WHERE advert_id = ? AND service_type = ? AND expires_at > NOW()");
         $check->execute([$id, $type]);
         if ($check->fetch()) {
-            return $this->json($res, ['error' => 'Услуга уже активна'], 422);
+            return $this->json($res, ['error' => 'Эта услуга продвижения уже активна'], 422);
         }
 
-        // Интервалы по ТЗ: TOP - 3 дня, VIP - 7 дней[cite: 1]
+        // Интервалы по ТЗ: TOP - 3 дня, VIP - 7 дней
         $days = ($type === 'vip') ? 7 : 3;
 
-        $sql = "INSERT INTO advantage_services (advert_id, service_type, activated_at, expires_at) 
-            VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL ? DAY))";
+        try {
+            // 🔥 СТАРТ ACID-ТРАНЗАКЦИИ ДЛЯ ПЛАТНОЙ УСЛУГИ
+            $this->db->beginTransaction();
 
-        $this->db->prepare($sql)->execute([$id, $type, $days]);
+            // 2. Проверяем баланс пользователя на кошельке платформы с блокировкой (FOR UPDATE)
+            $stmt = $this->db->prepare("SELECT balance FROM user_balances WHERE user_id = ? FOR UPDATE");
+            $stmt->execute([$user['id']]);
+            $userBalance = $stmt->fetchColumn();
 
-        return $this->json($res, ['message' => 'Услуга успешно активирована']);
+            if ($userBalance === false) {
+                throw new \Exception("Кошелек пользователя не найден в системе. Пожалуйста, пополните баланс.");
+            }
+
+            if ($userBalance < $amount) {
+                throw new \Exception("Недостаточно средств на балансе. Стоимость услуги: {$amount} ₸.");
+            }
+
+            // 3. Списываем средства за услугу продвижения со счета пользователя
+            $stmt = $this->db->prepare("UPDATE user_balances SET balance = balance - ? WHERE user_id = ?");
+            $stmt->execute([$amount, $user['id']]);
+
+            // 4. Логируем финансовую операцию в общую историю транзакций bank_transactions
+            // receiver_id = NULL, так как деньги уходят системе за услугу, а не другому юзеру
+            $stmt = $this->db->prepare("
+                INSERT INTO bank_transactions (sender_id, receiver_id, advert_id, amount, status) 
+                VALUES (?, NULL, ?, ?, 'completed')
+            ");
+            $stmt->execute([$user['id'], $id, $amount]);
+
+            // 5. Вставляем или обновляем статус продвижения объявления
+            $sql = "INSERT INTO advantage_services (advert_id, service_type, activated_at, expires_at) 
+                    VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL ? DAY))";
+            $this->db->prepare($sql)->execute([$id, $type, $days]);
+
+            // ЕСЛИ ВСЁ ОК — ПРИМЕНЯЕМ ИЗМЕНЕНИЯ К БАЗЕ
+            $this->db->commit();
+
+            return $this->json($res, [
+                'success' => true,
+                'message' => "Услуга " . strtoupper($type) . " успешно оплачена и активирована на {$days} дней!"
+            ]);
+
+        } catch (\Exception $e) {
+            // В случае любой ошибки (нехватка денег, сбой сети) — откатываем баланс назад
+            $this->db->rollBack();
+
+            // Логируем попытку как неудачную
+            try {
+                $stmt = $this->db->prepare("
+                    INSERT INTO bank_transactions (sender_id, receiver_id, advert_id, amount, status) 
+                    VALUES (?, NULL, ?, ?, 'failed')
+                ");
+                $stmt->execute([$user['id'], $id, $amount]);
+            } catch (\Exception $ignored) {}
+
+            return $this->json($res, ['error' => $e->getMessage()], 400);
+        }
     }
 }
 

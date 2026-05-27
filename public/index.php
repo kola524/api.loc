@@ -6,7 +6,8 @@ use App\Middleware\AuthMiddleware;
 use App\Controllers\AuthController;
 use App\Controllers\AdvertController;
 use App\Controllers\CategoryController;
-
+use App\Controllers\TransactionController;
+use App\Controllers\CardController;
 // 1. Автозагрузка
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -57,8 +58,8 @@ try {
 $authController = new AuthController($pdo);
 $advertController = new AdvertController($pdo);
 $categoryController = new CategoryController($pdo);
-
-
+$transactionController = new TransactionController($pdo);
+$cardController = new CardController($pdo);
 // --- МАРШРУТЫ ---
 // Публичные маршруты
 $app->post('/auth/register', [$authController, 'register']);
@@ -69,7 +70,16 @@ $app->get('/adverts/{id}', [$advertController, 'get'])->add(new AuthMiddleware($
 $app->get('/categories', [$categoryController, 'index']);
 
 // 2. ЗАЩИЩЕННЫЕ МАРШРУТЫ (Группа с авторизацией)
-$app->group('', function ($group) use ($advertController, $authController) {
+$app->group('', function ($group) use ($advertController, $authController, $transactionController, $cardController) {
+
+    // Финансовые операции (Теперь под защитой AuthMiddleware!)
+    $group->post('/purchase', [$transactionController, 'purchase']);
+    $group->post('/balance/deposit', [$transactionController, 'deposit']);
+    $group->get('/user/purchases', [$transactionController, 'myPurchases']);
+    // Внутри защищенной группы роутов $app->group('', function ($group) ... )
+$group->get('/user/balance', [$transactionController, 'getBalance']);
+
+
     // Профиль и личные данные
     $group->get('/user', [$authController, 'me']);
     $group->patch('/user', [$authController, 'updateProfile']);
@@ -89,7 +99,24 @@ $app->group('', function ($group) use ($advertController, $authController) {
     $group->post('/adverts/{id:[0-9]+}/update-status', [$advertController, 'updateStatus']);
     $group->post('/adverts/{id:[0-9]+}/services', [$advertController, 'activateService']);
 
+    //транзакция
+
+  // Роут для обработки покупки
+   
+
 })->add(new AuthMiddleware($pdo));
+
+// ЗАЩИЩЕННАЯ ГРУППА: Банковские карты
+$app->group('/user-cards', function ($group) use ($cardController) {
+    
+    // GET /user-cards
+    $group->get('', [$cardController, 'getCards']);   
+    
+    // POST /user-cards
+    $group->post('', [$cardController, 'saveCard']);  
+
+})->add(new AuthMiddleware($pdo));
+
 // Тестовый роут
 $app->get('/ping', function (Request $request, Response $response) {
     $response->getBody()->write(json_encode(['message' => 'pong']));
